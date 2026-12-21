@@ -17,7 +17,7 @@ spec:
     spec:
       containers:
         - name: game
-          image: ghcr.io/yp3yp3/tf-eks:08d6642
+          image: kubespheredev/2048:latest
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 80
