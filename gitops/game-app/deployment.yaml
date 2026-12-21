@@ -6,7 +6,7 @@ metadata:
   labels:
     app: game-app
 spec:
-  replicas: 2
+  replicas: 4
   selector:
     matchLabels:
       app: game-app
@@ -17,7 +17,7 @@ spec:
     spec:
       containers:
         - name: game
-          image: kubespheredev/2048:latest
+          image: bsord/tetris:latest
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 80
