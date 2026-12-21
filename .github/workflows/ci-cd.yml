@@ -7,18 +7,17 @@ on:
       - "app/**"
   workflow_dispatch:
 
-permissions:
-  contents: write
-  packages: write
-
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME: yp3yp3/tf-eks-game
+  IMAGE_NAME: yp3yp3/tf-eks
 
 jobs:
   ci-build:
     name: CI - Build, Test & Push Image
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     outputs:
       image_tag: ${{ steps.meta.outputs.short_sha }}
       full_image: ${{ steps.meta.outputs.full_image }}
@@ -50,6 +49,7 @@ jobs:
           sleep 2
           BODY=$(curl -fsS http://localhost:8080/)
           echo "$BODY" | grep -qi "2048"
+          echo "$BODY" | grep -qi "DevOps CI/CD Edition"
           echo "Smoke test passed!"
           docker rm -f game-smoke
 
@@ -62,6 +62,8 @@ jobs:
     name: CD - Update GitOps Manifest for Argo CD
     needs: ci-build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
