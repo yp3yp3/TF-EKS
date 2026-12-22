@@ -111,3 +111,37 @@ cd terraform && terraform destroy -auto-approve
 - **לא** משתמשים במפתחות של חשבון `root` ב־GitHub Secrets — יוצרים משתמש IAM ייעודי עם הרשאות מתאימות ומוחקים/מסובבים את המפתח בסיום הקורס.
 - **לא** מוסיפים קובצי `.tfvars`, `terraform.tfstate` או מפתחות גלויים ל־Git (מוגן באמצעות `.gitignore`).
 - פייפליין ה־**`ci-cd.yml`** (בניית Docker Image ודחיפה ל־`ghcr.io` + עדכון תגית ל־Argo CD) **אינו צריך AWS Secrets כלל** — הוא משתמש אוטומטית ב־`GITHUB_TOKEN` המובנה של GitHub Actions!
+
+---
+
+## טריגרים (Triggers) ב־GitHub Actions — מה מוגדר ואיך מגדירים?
+
+כן! בשני קובצי ה־Workflow תחת `.github/workflows/` מוגדרים טריגרים אוטומטיים וידניים תחת הסעיף `on:`:
+
+| Workflow | טריגר אוטומטי (`push`) | מסנן נתיבים (`paths`) | טריגר ידני |
+| --- | --- | --- | --- |
+| `ci-cd.yml` | כל `push` לענף `main` | `app/**` בלבד | `workflow_dispatch` |
+| `terraform-check.yml` | כל `push` לענף `main` | `terraform/**` בלבד | `workflow_dispatch` |
+
+- **מניעת לולאה אינסופית ב־`ci-cd.yml`:** גם מסנן `paths: ["app/**"]` (שינוי של `gitops/game-app/deployment.yaml` לא מפעיל שוב את `ci-cd.yml`) וגם התגית **`[skip ci]`** בהודעת ה־Commit של הבוט (`cd-gitops-update`).
+- **הפעלה ידנית מממשק GitHub:** נכנסים לריפו ← לשונית **Actions** ← בוחרים Workflow בצד שמאל ← לוחצים **Run workflow** ← **Run workflow**.
+- **הפעלה ידנית מהטרמינל (`gh` CLI):**
+  ```bash
+  gh workflow run ci-cd.yml --repo yp3yp3/TF-EKS --ref main
+  gh workflow run terraform-check.yml --repo yp3yp3/TF-EKS --ref main
+  ```
+- **דוגמאות לטריגרים נוספים נפוצים:**
+  ```yaml
+  on:
+    pull_request:          # רץ אוטומטית בכל Pull Request שנפתח ל-main
+      branches: [ main ]
+    schedule:              # ריצה מתוזמנת (UTC) — לדוגמה כל יום ב-06:00
+      - cron: "0 6 * * *"
+    workflow_dispatch:     # הפעלה ידנית עם פרמטרים לבחירת המשתמש
+      inputs:
+        environment:
+          description: "Target environment"
+          required: true
+          default: "staging"
+  ```
+

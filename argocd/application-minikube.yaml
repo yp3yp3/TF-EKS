@@ -1,20 +1,23 @@
+# אובייקט Application של Argo CD עבור סביבת Minikube מקומית
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
   name: game-app
-  namespace: argocd
+  namespace: argocd         # האובייקט עצמו חי תמיד בתוך ה-Namespace של Argo CD
 spec:
   project: default
   source:
+    # כתובת הריפו ב-GitHub שממנו Argo CD מושך את המניפסטים
     repoURL: https://github.com/yp3yp3/TF-EKS.git
-    targetRevision: main
-    path: gitops/game-app
+    targetRevision: main    # הענף (או Tag / Commit) שאחריו עוקבים
+    path: gitops/game-app   # התיקייה בתוך הריפו שמכילה את קובצי ה-YAML
   destination:
+    # כתובת ה-API הפנימית של הקלאסטר שבו רץ Argo CD
     server: https://kubernetes.default.svc
-    namespace: game-app
+    namespace: game-app     # ה-Namespace שבו ייפרס המשחק
   syncPolicy:
     automated:
-      prune: true
-      selfHeal: true
+      prune: true           # מוחק משאבים מהקלאסטר אם הוסרו מקובצי ה-Git
+      selfHeal: true        # מתקן מיד כל שינוי ידני (Drift) חזרה למצב ב-Git!
     syncOptions:
-      - CreateNamespace=true
+      - CreateNamespace=true # יוצר את game-app אוטומטית אם אינו קיים עדיין

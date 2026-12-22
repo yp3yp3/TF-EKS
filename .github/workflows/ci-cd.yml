@@ -1,89 +1,169 @@
+# =============================================================================
+# פייפליין CI/CD אוטומטי עבור אפליקציית המשחק (2048)
+#
+# מה הפייפליין עושה?
+#   1. שלב CI (ci-build): בונה Docker Image מתיקיית app/, מריץ Smoke Test
+#      (בדיקה שהשרת עולה ומחזיר HTTP 200 עם המשחק 2048), ודוחף ל-GHCR.
+#   2. שלב CD (cd-gitops-update): מעדכן את שורת ה-image בקובץ
+#      gitops/game-app/deployment.yaml ודוחף Commit חזרה לענף main —
+#      מה שגורם ל-Argo CD לזהות את השינוי ולפרוס אוטומטית לקלאסטר!
+#
+# מתי הוא רץ? (טריגרים - ראו הסבר מפורט תחת "on:" למטה)
+#   - אוטומטית בכל push לענף main שמשנה קובץ כלשהו תחת app/**
+#   - ידנית בכל עת מלשונית Actions ב-GitHub (workflow_dispatch)
+# =============================================================================
+
+# שם ה-Workflow כפי שיופיע בלשונית Actions ב-GitHub
 name: CI-CD Game App (Build & GitOps Update)
 
+# =============================================================================
+# בלוק הטריגרים (on) — קובע מתי GitHub Actions מפעיל את הפייפליין
+# =============================================================================
 on:
+  # טריגר 1: הפעלה אוטומטית בכל push (דחיפת קומיט) לריפו
   push:
+    # רק כשמדובר בענף main (ולא בענפי פיצ'ר צדדיים)
     branches: [ main ]
+    # מסנן נתיבים (Path Filter): הפייפליין ירוץ רק אם השתנה קובץ בתוך app/
+    # יתרון כפול:
+    #   1. חוסך ריצות מיותרות כשעורכים README.md או terraform/
+    #   2. מונע לולאה אינסופית כשהבוט של שלב CD מעדכן את gitops/game-app/deployment.yaml!
     paths:
       - "app/**"
+
+  # טריגר 2: הפעלה ידנית מתוך ממשק GitHub (Actions -> Run workflow)
+  # או דרך ה-CLI: gh workflow run ci-cd.yml --repo yp3yp3/TF-EKS --ref main
   workflow_dispatch:
 
+# משתני סביבה גלובליים הזמינים לכל ה-Jobs בקובץ זה
 env:
+  # כתובת ה-Registry של GitHub Container Registry
   REGISTRY: ghcr.io
+  # שם החבילה באותיות קטנות — חייב להתאים לשם הריפו (yp3yp3/tf-eks)
+  # כדי ש-GITHUB_TOKEN יקבל הרשאה לדחוף תמונות ולשייך אותן אוטומטית לריפו הציבורי
   IMAGE_NAME: yp3yp3/tf-eks
 
+# רשימת העבודות (Jobs) שרצות בתוך הפייפליין
 jobs:
+  # ---------------------------------------------------------------------------
+  # Job 1: CI (Continuous Integration) — בנייה, בדיקת עשן ודחיפה ל-GHCR
+  # ---------------------------------------------------------------------------
   ci-build:
+    # שם תצוגה ברור של ה-Job בממשק GitHub Actions
     name: CI - Build, Test & Push Image
+    # מכונת ה-Runner הווירטואלית ש-GitHub מקצה להרצה (Ubuntu העדכנית)
     runs-on: ubuntu-latest
+
+    # הרשאות מפורשות (Least Privilege) עבור הטוקן המובנה GITHUB_TOKEN:
     permissions:
-      contents: read
-      packages: write
+      contents: read    # הרשאת קריאה לקוד הריפו (עבור checkout)
+      packages: write   # הרשאת כתיבה/דחיפה של Docker Images אל GHCR
+
+    # פלטים (outputs) שה-Job מעביר ל-Job הבא (cd-gitops-update)
     outputs:
+      # תגית קצרה (7 תווים ראשונים של ה-Commit SHA)
       image_tag: ${{ steps.meta.outputs.short_sha }}
+      # השם המלא של התמונה כולל registry ותגית (לדוגמה: ghcr.io/yp3yp3/tf-eks:08d6642)
       full_image: ${{ steps.meta.outputs.full_image }}
+
+    # סדרת הצעדים (steps) שרצים בזה אחר זה בתוך ה-Runner
     steps:
+      # צעד 1: משיכת קוד הריפו אל תוך סביבת ה-Runner
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # צעד 2: חישוב תגית גרסה ייחודית לפי מזהה ה-Commit (GITHUB_SHA)
       - name: Compute image tag
-        id: meta
+        id: meta  # מזהה הצעד, כדי שצעדים אחרים ו-outputs יוכלו לפנות אל steps.meta.outputs.*
         run: |
+          # לוקחים את 7 התווים הראשונים של ה-SHA (לדוגמה: 08d6642)
           SHORT_SHA=$(echo "${GITHUB_SHA}" | cut -c1-7)
+          # כותבים את הפלטים לקובץ המיוחד $GITHUB_OUTPUT כדי שיעברו הלאה
           echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
           echo "full_image=${REGISTRY}/${IMAGE_NAME}:${SHORT_SHA}" >> "$GITHUB_OUTPUT"
 
+      # צעד 3: התחברות אל GHCR בעזרת הטוקן האוטומטי GITHUB_TOKEN (ללא סיסמה ידנית!)
       - name: Log in to GitHub Container Registry (GHCR)
         uses: docker/login-action@v3
         with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          registry: ${{ env.REGISTRY }}        # ghcr.io
+          username: ${{ github.actor }}        # שם המשתמש שהפעיל את הריצה
+          password: ${{ secrets.GITHUB_TOKEN }} # טוקן זמני ש-GitHub מנפיק אוטומטית לריצה זו
 
+      # צעד 4: בניית Docker Image מתיקיית ./app עם שתי תגיות — SHA ייחודי וגם latest
       - name: Build Docker image
         run: |
           docker build -t "${{ steps.meta.outputs.full_image }}" -t "${REGISTRY}/${IMAGE_NAME}:latest" ./app
 
+      # צעד 5: Smoke Test — מרימים את הקונטיינר בפועל ובודקים שהמשחק עונה HTTP 200
+      # אם הבדיקה נכשלת (exit code שונה מ-0), הפייפליין נעצר ולא דוחף Image שבור!
       - name: Smoke test container (HTTP 200)
         run: |
+          # הרצת הקונטיינר ברקע על פורט 8080 של ה-Runner
           docker run -d --name game-smoke -p 8080:80 "${{ steps.meta.outputs.full_image }}"
+          # המתנה קצרה של 2 שניות כדי ש-Nginx יספיק לעלות
           sleep 2
+          # קריאת הדף הראשי (-f נכשל ב-HTTP 4xx/5xx, -s שקט, -S מציג שגיאה)
           BODY=$(curl -fsS http://localhost:8080/)
+          # וידוא שכותרת המשחק 2048 וגרסת ה-CI/CD אכן קיימות בתוכן שהוחזר
           echo "$BODY" | grep -qi "2048"
           echo "$BODY" | grep -qi "DevOps CI/CD Edition"
           echo "Smoke test passed!"
+          # ניקוי הקונטיינר הזמני של הבדיקה
           docker rm -f game-smoke
 
+      # צעד 6: דחיפת שתי התגיות של ה-Image הבדוק אל GHCR
       - name: Push image to GHCR
         run: |
           docker push "${{ steps.meta.outputs.full_image }}"
           docker push "${REGISTRY}/${IMAGE_NAME}:latest"
 
+  # ---------------------------------------------------------------------------
+  # Job 2: CD (Continuous Delivery) — עדכון קובץ ה-GitOps עבור Argo CD
+  # ---------------------------------------------------------------------------
   cd-gitops-update:
+    # שם תצוגה של שלב ה-CD בממשק GitHub Actions
     name: CD - Update GitOps Manifest for Argo CD
+    # תלות: שלב CD ירוץ אך ורק אם שלב ci-build הסתיים בהצלחה (ירוק)!
     needs: ci-build
+    # מכונת ה-Runner הווירטואלית
     runs-on: ubuntu-latest
+
+    # הרשאת כתיבה לקוד הריפו כדי שהבוט יוכל לדחוף Commit עם התגית החדשה
     permissions:
       contents: write
+
     steps:
+      # צעד 1: משיכת הענף main (כולל הרשאות push בעזרת GITHUB_TOKEN)
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           ref: main
 
+      # צעד 2: החלפת שורת image: בקובץ deployment.yaml לתמונה החדשה שנבנתה בשלב CI
       - name: Update image tag in gitops/game-app/deployment.yaml
         run: |
+          # קוראים את הפלט המלא שהגיע משלב ci-build
           NEW_IMAGE="${{ needs.ci-build.outputs.full_image }}"
+          # sed מחליף במקום (-i) את כל שורת "image: ..." בתגית החדשה
           sed -i "s|image: .*|image: ${NEW_IMAGE}|" gitops/game-app/deployment.yaml
+          # הדפסת השורה המעודכנת בלוג לצורך שקיפות ובקרה
           grep "image:" gitops/game-app/deployment.yaml
 
+      # צעד 3: יצירת Commit ודחיפה חזרה ל-main כך ש-Argo CD יזהה ויפרוס אוטומטית
       - name: Commit & push updated tag to main
         run: |
+          # הגדרת שם ואימייל של הבוט הרשמי של GitHub Actions
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
+          # הוספת הקובץ המשתנה בלבד ל-staging
           git add gitops/game-app/deployment.yaml
+          # בדיקת בטיחות: אם לא היה שום שינוי אמיתי בתוכן (למשל הרצה חוזרת על אותו SHA), יוצאים נקי
           if git diff --cached --quiet; then
             echo "No image change to commit."
             exit 0
           fi
+          # [skip ci] בהודעת ה-Commit = שכבת הגנה נוספת שמונעת מהפייפליין לרוץ שוב בלופ אינסופי!
           git commit -m "cd: bump game-app image to ${{ needs.ci-build.outputs.image_tag }} [skip ci]"
+          # דחיפת העדכון ל-main -> מיד אחר כך Argo CD מזהה OutOfSync ומסנכרן לקלאסטר!
           git push origin main

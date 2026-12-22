@@ -1,11 +1,13 @@
+# אובייקט Application של Argo CD עבור קלאסטר AWS EKS
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
   name: game-app
-  namespace: argocd
+  namespace: argocd         # האובייקט חי בתוך ה-Namespace של Argo CD שהותקן על EKS
 spec:
   project: default
   source:
+    # אותו ריפו ותיקייה בדיוק כמו ב-Minikube! זו המשמעות של GitOps
     repoURL: https://github.com/yp3yp3/TF-EKS.git
     targetRevision: main
     path: gitops/game-app
@@ -14,7 +16,7 @@ spec:
     namespace: game-app
   syncPolicy:
     automated:
-      prune: true
-      selfHeal: true
+      prune: true           # מסיר אוטומטית משאבים שנמחקו מ-Git
+      selfHeal: true        # מבטל אוטומטית שינויים ידניים בקלאסטר (Drift)
     syncOptions:
-      - CreateNamespace=true
+      - CreateNamespace=true # מקים את מרחב game-app אוטומטית בסנכרון הראשון

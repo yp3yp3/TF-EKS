@@ -1,43 +1,84 @@
+# =============================================================================
+# פייפליין בדיקת Terraform אוטומטי (+ תמיכה אופציונלית ב-terraform plan)
+#
+# מה הפייפליין עושה?
+#   1. בודק שעיצוב הקוד תקין (terraform fmt -check).
+#   2. מוריד מודולים וספקים ללא גישה ל-Backend (terraform init -backend=false).
+#   3. מאמת את תקינות התחביר וההפניות (terraform validate).
+#   4. אם הוגדרו AWS Secrets בריפו (AWS_ACCESS_KEY_ID ו-AWS_SECRET_ACCESS_KEY),
+#      מריץ גם terraform plan מול AWS!
+#
+# מתי הוא רץ? (טריגרים)
+#   - אוטומטית בכל push לענף main שמשנה קבצים תחת terraform/**
+#   - ידנית בכל עת מלשונית Actions ב-GitHub (workflow_dispatch)
+# =============================================================================
+
+# שם ה-Workflow כפי שיופיע בלשונית Actions ב-GitHub
 name: Terraform Validate & Optional Plan
 
+# =============================================================================
+# בלוק הטריגרים (on)
+# =============================================================================
 on:
+  # טריגר 1: הפעלה אוטומטית בכל push לענף main שנוגע בקבצי terraform/
   push:
     branches: [ main ]
+    # מסנן נתיבים: ירוץ רק אם השתנה קובץ כלשהו בתיקיית terraform/
     paths:
       - "terraform/**"
+
+  # טריגר 2: הפעלה ידנית מתוך GitHub UI (Actions -> Run workflow)
+  # או דרך ה-CLI: gh workflow run terraform-check.yml --repo yp3yp3/TF-EKS
   workflow_dispatch:
 
 jobs:
+  # Job יחיד שמאמת את כל תצורת Terraform
   terraform:
     name: Terraform Check (fmt, validate, optional plan)
+    # סביבת הרצה מבוססת Ubuntu של GitHub
     runs-on: ubuntu-latest
+
+    # ברירת מחדל לכל פקודות run: לעבוד ישירות מתוך תיקיית terraform/
     defaults:
       run:
         working-directory: terraform
+
+    # מיפוי Secrets של GitHub Actions למשתני סביבה תקניים של AWS CLI ו-Terraform.
+    # אם ה-Secrets לא הוגדרו בריפו, המשתנים פשוט יהיו ריקים (ללא שגיאה).
+    # כדי להגדיר: Settings -> Secrets and variables -> Actions -> New repository secret
     env:
-      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-      AWS_REGION: ${{ secrets.AWS_REGION }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}         # מפתח גישה של משתמש IAM (לא root!)
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }} # המפתח הסודי התואם
+      AWS_REGION: ${{ secrets.AWS_REGION }}                       # אזור AWS (ברירת מחדל: eu-central-1)
+
     steps:
+      # צעד 1: משיכת קוד הריפו אל תוך סביבת ה-Runner
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # צעד 2: התקנת גרסה מדויקת של Terraform CLI (תואמת ל-WSL Ubuntu)
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: "1.11.1"
 
+      # צעד 3: בדיקת עיצוב אחיד של קובצי HCL (נכשל אם קובץ אינו מפורמט לפי terraform fmt)
       - name: Terraform Format Check
         run: terraform fmt -check
 
+      # צעד 4: הורדת providers ומודולים לצורך ולידציה בלבד (בלי להתחבר ל-remote state או ל-AWS)
       - name: Terraform Init (no backend)
         run: terraform init -backend=false
 
+      # צעד 5: אימות תחביר, שמות משתנים, תלויות ומודולים (עובד גם ללא חיבור AWS!)
       - name: Terraform Validate
         run: terraform validate
 
+      # צעד 6 (אופציונלי): רץ אך ורק אם שני ה-Secrets של AWS הוגדרו בריפו
       - name: Optional AWS Credentials & Terraform Plan
+        # תנאי if: מדלג על הצעד בצורה נקייה כשאין Secrets מוגדרים
         if: env.AWS_ACCESS_KEY_ID != '' && env.AWS_SECRET_ACCESS_KEY != ''
         run: |
           echo "AWS secrets detected — running terraform plan against ${AWS_REGION:-eu-central-1}"
+          # -input=false מונע מ-Terraform להמתין לקלט משתמש בסביבת CI לא-אינטראקטיבית
           terraform plan -input=false -var="aws_region=${AWS_REGION:-eu-central-1}"
